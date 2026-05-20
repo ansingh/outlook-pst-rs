@@ -22,7 +22,7 @@ mod crc;
 mod encode;
 
 use ltp::{heap::*, prop_context::*, table_context::*, tree::*};
-use messaging::{folder::*, message::*, named_prop::*, search::*, store::*};
+use messaging::{attachment::*, folder::*, message::*, named_prop::*, search::*, store::*};
 use ndb::{
     block::*, block_id::*, block_ref::*, byte_index::*, header::*, node_id::*, page::*,
     read_write::*, root::*, *,
@@ -194,6 +194,7 @@ pub trait PstFile: Sized {
     type Store: Store;
     type Folder: Folder;
     type Message: Message;
+    type Attachment: Attachment;
     type NamedPropertyMap: NamedPropertyMap;
     type SearchUpdateQueue: SearchUpdateQueue;
 
@@ -285,6 +286,7 @@ impl PstFile for UnicodePstFile {
     type Store = UnicodeStore;
     type Folder = UnicodeFolder;
     type Message = UnicodeMessage;
+    type Attachment = UnicodeAttachment;
     type NamedPropertyMap = UnicodeNamedPropertyMap;
     type SearchUpdateQueue = UnicodeSearchUpdateQueue;
 
@@ -380,6 +382,7 @@ impl PstFile for AnsiPstFile {
     type Store = AnsiStore;
     type Folder = AnsiFolder;
     type Message = AnsiMessage;
+    type Attachment = AnsiAttachment;
     type NamedPropertyMap = AnsiNamedPropertyMap;
     type SearchUpdateQueue = AnsiSearchUpdateQueue;
 

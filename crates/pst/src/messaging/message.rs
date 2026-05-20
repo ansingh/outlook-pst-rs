@@ -1,8 +1,12 @@
 //! ## [Message Objects](https://learn.microsoft.com/en-us/openspecs/office_file_formats/ms-pst/1042af37-aaa4-4edc-bffd-90a1ede24188)
 
-use std::{collections::BTreeMap, io, rc::Rc};
+use std::{
+    collections::BTreeMap,
+    io,
+    rc::{Rc, Weak},
+};
 
-use super::{read_write::*, store::*, *};
+use super::{attachment::Attachment, read_write::*, store::*, *};
 use crate::{
     ltp::{
         heap::HeapNode,
@@ -20,7 +24,7 @@ use crate::{
         read_write::*,
         root::Root,
     },
-    AnsiPstFile, PstFile, PstFileLock, UnicodePstFile,
+    AnsiAttachment, AnsiPstFile, PstFile, PstFileLock, UnicodeAttachment, UnicodePstFile,
 };
 
 #[derive(Default, Debug)]
@@ -137,6 +141,7 @@ pub trait Message {
     fn properties(&self) -> &MessageProperties;
     fn recipient_table(&self) -> Option<&Rc<dyn TableContext>>;
     fn attachment_table(&self) -> Option<&Rc<dyn TableContext>>;
+    fn attachments(&self, prop_ids: Option<&[u16]>) -> io::Result<Vec<Rc<dyn Attachment>>>;
 }
 
 struct MessageInner<Pst>
@@ -189,6 +194,7 @@ where
     <Pst as PstFile>::TableContext: TableContextReadWrite<Pst>,
     <Pst as PstFile>::PropertyContext: PropertyContextReadWrite<Pst>,
     <Pst as PstFile>::Store: StoreReadWrite<Pst>,
+    <Pst as PstFile>::Attachment: AttachmentReadWrite<Pst> + Attachment + 'static,
 {
     fn read(
         store: Rc<<Pst as PstFile>::Store>,
@@ -353,6 +359,19 @@ where
             attachment_table,
         })
     }
+
+    fn attachment_node_ids(&self) -> Vec<NodeId> {
+        self.sub_nodes
+            .keys()
+            .filter_map(|node_id| {
+                node_id
+                    .id_type()
+                    .ok()
+                    .is_some_and(|id_type| id_type == NodeIdType::Attachment)
+                    .then_some(*node_id)
+            })
+            .collect()
+    }
 }
 
 pub type MessageSubNodes<Pst> = BTreeMap<NodeId, LeafSubNodeTreeEntry<<Pst as PstFile>::BlockId>>;
@@ -361,6 +380,7 @@ pub type AnsiMessageSubNodes = MessageSubNodes<AnsiPstFile>;
 
 pub struct UnicodeMessage {
     inner: MessageInner<UnicodePstFile>,
+    self_ref: Weak<Self>,
 }
 
 impl UnicodeMessage {
@@ -389,6 +409,22 @@ impl Message for UnicodeMessage {
     fn attachment_table(&self) -> Option<&Rc<dyn TableContext>> {
         self.inner.attachment_table.as_ref()
     }
+
+    fn attachments(&self, prop_ids: Option<&[u16]>) -> io::Result<Vec<Rc<dyn Attachment>>> {
+        let message = self_ref(&self.self_ref)?;
+        self.inner
+            .attachment_node_ids()
+            .into_iter()
+            .map(|sub_node| {
+                <UnicodeAttachment as AttachmentReadWrite<UnicodePstFile>>::read(
+                    message.clone(),
+                    sub_node,
+                    prop_ids,
+                )
+                .map(|attachment| attachment as Rc<dyn Attachment>)
+            })
+            .collect()
+    }
 }
 
 impl MessageReadWrite<UnicodePstFile> for UnicodeMessage {
@@ -398,7 +434,10 @@ impl MessageReadWrite<UnicodePstFile> for UnicodeMessage {
         prop_ids: Option<&[u16]>,
     ) -> io::Result<Rc<Self>> {
         let inner = MessageInner::read(store, entry_id, prop_ids)?;
-        Ok(Rc::new(Self { inner }))
+        Ok(Rc::new_cyclic(|message| Self {
+            inner,
+            self_ref: message.clone(),
+        }))
     }
 
     fn read_embedded(
@@ -407,7 +446,10 @@ impl MessageReadWrite<UnicodePstFile> for UnicodeMessage {
         prop_ids: Option<&[u16]>,
     ) -> io::Result<Rc<Self>> {
         let inner = MessageInner::read_embedded(store, node, prop_ids)?;
-        Ok(Rc::new(Self { inner }))
+        Ok(Rc::new_cyclic(|message| Self {
+            inner,
+            self_ref: message.clone(),
+        }))
     }
 
     fn pst_store(&self) -> &Rc<UnicodeStore> {
@@ -421,6 +463,7 @@ impl MessageReadWrite<UnicodePstFile> for UnicodeMessage {
 
 pub struct AnsiMessage {
     inner: MessageInner<AnsiPstFile>,
+    self_ref: Weak<Self>,
 }
 
 impl AnsiMessage {
@@ -449,6 +492,22 @@ impl Message for AnsiMessage {
     fn attachment_table(&self) -> Option<&Rc<dyn TableContext>> {
         self.inner.attachment_table.as_ref()
     }
+
+    fn attachments(&self, prop_ids: Option<&[u16]>) -> io::Result<Vec<Rc<dyn Attachment>>> {
+        let message = self_ref(&self.self_ref)?;
+        self.inner
+            .attachment_node_ids()
+            .into_iter()
+            .map(|sub_node| {
+                <AnsiAttachment as AttachmentReadWrite<AnsiPstFile>>::read(
+                    message.clone(),
+                    sub_node,
+                    prop_ids,
+                )
+                .map(|attachment| attachment as Rc<dyn Attachment>)
+            })
+            .collect()
+    }
 }
 
 impl MessageReadWrite<AnsiPstFile> for AnsiMessage {
@@ -458,7 +517,10 @@ impl MessageReadWrite<AnsiPstFile> for AnsiMessage {
         prop_ids: Option<&[u16]>,
     ) -> io::Result<Rc<Self>> {
         let inner = MessageInner::read(store, entry_id, prop_ids)?;
-        Ok(Rc::new(Self { inner }))
+        Ok(Rc::new_cyclic(|message| Self {
+            inner,
+            self_ref: message.clone(),
+        }))
     }
 
     fn read_embedded(
@@ -467,7 +529,10 @@ impl MessageReadWrite<AnsiPstFile> for AnsiMessage {
         prop_ids: Option<&[u16]>,
     ) -> io::Result<Rc<Self>> {
         let inner = MessageInner::read_embedded(store, node, prop_ids)?;
-        Ok(Rc::new(Self { inner }))
+        Ok(Rc::new_cyclic(|message| Self {
+            inner,
+            self_ref: message.clone(),
+        }))
     }
 
     fn pst_store(&self) -> &Rc<AnsiStore> {
@@ -477,4 +542,10 @@ impl MessageReadWrite<AnsiPstFile> for AnsiMessage {
     fn sub_nodes(&self) -> &AnsiMessageSubNodes {
         &self.inner.sub_nodes
     }
+}
+
+fn self_ref<Message>(self_ref: &Weak<Message>) -> io::Result<Rc<Message>> {
+    self_ref
+        .upgrade()
+        .ok_or_else(|| io::Error::other("message self reference is unavailable"))
 }
